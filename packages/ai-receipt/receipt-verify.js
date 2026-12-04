@@ -2,12 +2,10 @@
 // Isomorphic (Node 22+ and modern browsers): only WebCrypto (SHA-256, Ed25519). No imports on purpose, so this one
 // file can be handed to anyone, read in a few minutes, and run against a receipt they were given.
 //
-// A receipt proves, for one mission:
-//   1. every included ledger entry is intact (its hash recomputes from its content),
-//   2. every entry was signed by the agency key named in the receipt,
-//   3. every entry is in the ledger the agency committed to (Merkle inclusion proof to the signed root),
-//   4. the root statement (root, size, mission, deliverable hash, time) is signed by the same key,
-//   5. the deliverable text you hold is byte-for-byte the one the mission completed with.
+// 2.0.0:
+//   - Trusted-key pinning (expectedPublicKeys) + explicit allowUnpinned opt-out (returns integrity_only otherwise)
+//   - Rejects libsodium small-order Ed25519 public keys even if listed as trusted
+//   - Verifies RFC 6962 raw-byte Merkle proofs (2.0) and legacy hex-text proofs (1.x, reported as legacy-hex-text)
 
 /** Must match src/core/util.js canonical() (RFC 8785 JCS compatible): sorted keys, no whitespace, undefined dropped. */
 export function canonical(value) {
@@ -22,6 +20,8 @@ export function canonical(value) {
   return '{' + keys.map((k) => JSON.stringify(k) + ':' + canonical(value[k])).join(',') + '}';
 }
 
+const HEX64 = /^[0-9a-f]{64}$/i;
+const HEX128 = /^[0-9a-f]{128}$/i;
 const enc = new TextEncoder();
 const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
 const fromHex = (h) => new Uint8Array(String(h).match(/.{1,2}/g)?.map((x) => parseInt(x, 16)) || []);
@@ -37,12 +37,38 @@ function concatBytes(...parts) {
   return out;
 }
 
-export async function merkleLeafHex(leafHex) {
-  return sha256Bytes(concatBytes(new Uint8Array([0x00]), enc.encode(String(leafHex))));
+const SMALL_ORDER = [
+  '0000000000000000000000000000000000000000000000000000000000000000',
+  '0100000000000000000000000000000000000000000000000000000000000000',
+  '26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05',
+  'c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a',
+  'ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+  'edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+  'eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+].map((h) => fromHex(h));
+
+export function isSmallOrderKey(pubHex) {
+  if (!HEX64.test(String(pubHex || ''))) return true;
+  const b = fromHex(pubHex);
+  b[31] &= 0x7f;
+  return SMALL_ORDER.some((k) => k.every((v, i) => v === b[i]));
 }
 
-export async function merkleNodeHex(leftHex, rightHex) {
-  return sha256Bytes(concatBytes(new Uint8Array([0x01]), enc.encode(String(leftHex)), enc.encode(String(rightHex))));
+function trustedKeys(expectedPublicKeys) {
+  if (expectedPublicKeys == null) return null;
+  const list = Array.isArray(expectedPublicKeys) ? expectedPublicKeys : [expectedPublicKeys];
+  const keys = list.map((k) => String(k).toLowerCase()).filter((k) => HEX64.test(k) && !isSmallOrderKey(k));
+  return new Set(keys);
+}
+
+const encDigest = (h, encoding) => (encoding === 'bytes' ? fromHex(String(h)) : enc.encode(String(h)));
+
+export async function merkleLeafHex(leafHex, encoding = 'bytes') {
+  return sha256Bytes(concatBytes(new Uint8Array([0x00]), encDigest(leafHex, encoding)));
+}
+
+export async function merkleNodeHex(leftHex, rightHex, encoding = 'bytes') {
+  return sha256Bytes(concatBytes(new Uint8Array([0x01]), encDigest(leftHex, encoding), encDigest(rightHex, encoding)));
 }
 
 function expectedMerkleSteps(seq, size, version) {
@@ -65,16 +91,17 @@ function expectedMerkleSteps(seq, size, version) {
 
 async function ed25519Verify(publicHex, message, sigHex) {
   try {
-    if (!/^[0-9a-f]{64}$/i.test(String(publicHex || '')) || !/^[0-9a-f]{128}$/i.test(String(sigHex || ''))) return false;
+    if (!HEX64.test(String(publicHex || '')) || !HEX128.test(String(sigHex || ''))) return false;
+    if (isSmallOrderKey(publicHex)) return false;
     const key = await globalThis.crypto.subtle.importKey('raw', fromHex(publicHex), { name: 'Ed25519' }, false, ['verify']);
     return await globalThis.crypto.subtle.verify({ name: 'Ed25519' }, key, fromHex(sigHex), enc.encode(message));
   } catch { return false; }
 }
 
-async function merkleFold(leaf, path, version = 2) {
+async function merkleFold(leaf, path, version = 2, encoding = 'bytes') {
   if (version >= 2) {
-    let h = await merkleLeafHex(leaf);
-    for (const step of path) h = step.left ? await merkleNodeHex(step.hash, h) : await merkleNodeHex(h, step.hash);
+    let h = await merkleLeafHex(leaf, encoding);
+    for (const step of path) h = step.left ? await merkleNodeHex(step.hash, h, encoding) : await merkleNodeHex(h, step.hash, encoding);
     return h;
   }
   let h = leaf;
@@ -100,10 +127,10 @@ export function isValidRfc3339(s) {
 
 /**
  * Verify a receipt (supports SVA-ER/1 wire format `spec: "sva-er/1"` and agency v1/v2 `type: "eyeoverthink.receipt"`).
- * deliverable (optional): the text you were given; if omitted, reports `deliverable: "not_checked"`.
- * Returns { ok, outcome, deliverable, clock, checks: [{ name, ok, detail }], summary }.
+ * @param {object} receipt
+ * @param {{ deliverable?: string|null, expectedPublicKeys?: string|string[]|null, allowUnpinned?: boolean }} [options]
  */
-export async function verifyReceipt(receipt, { deliverable = null } = {}) {
+export async function verifyReceipt(receipt, { deliverable = null, expectedPublicKeys = null, allowUnpinned = false } = {}) {
   const checks = [];
   const check = (name, ok, detail = '') => { checks.push({ name, ok: Boolean(ok), detail }); return ok; };
   const isSvaEr = Boolean(receipt && typeof receipt === 'object' && receipt.spec === 'sva-er/1');
@@ -121,13 +148,14 @@ export async function verifyReceipt(receipt, { deliverable = null } = {}) {
     && ['attested', 'drift', 'unattested'].includes(st.clock.status)
     && isValidRfc3339(st.clock.issuedAt)
   );
-  const formatOk = /^[0-9a-f]{64}$/i.test(pub || '')
+  const formatOk = HEX64.test(pub || '')
+    && !isSmallOrderKey(pub)
     && Array.isArray(receipt.entries)
     && st != null && typeof st === 'object' && !Array.isArray(st)
     && st.type === expectedStType
     && typeof st.missionId === 'string' && st.missionId.length > 0
-    && /^[0-9a-f]{64}$/i.test(String(st.deliverableSha256 || ''))
-    && /^[0-9a-f]{64}$/i.test(String(st.merkleRoot || ''))
+    && HEX64.test(String(st.deliverableSha256 || ''))
+    && HEX64.test(String(st.merkleRoot || ''))
     && Number.isInteger(st.size) && st.size >= 1
     && Number.isInteger(st.entries) && st.entries >= 1
     && (version === 1 || version === 2)
@@ -138,12 +166,13 @@ export async function verifyReceipt(receipt, { deliverable = null } = {}) {
     return { ok: false, outcome: 'rejected_malformed', deliverable: 'not_checked', clock: 'verification_failed', checks };
   }
   const clockOutcome = isSvaEr ? st.clock.status : (st.clock?.status || 'not_present');
+  const signerHex = String(pub).toLowerCase();
 
-  // 4. Signed root statement.
+  // Signed root statement.
   const stOk = await ed25519Verify(pub, canonical(st), receipt.statementSig);
   check('root statement signed by the agency key', stOk, stOk ? `ledger size ${st.size}, root ${String(st.merkleRoot).slice(0, 16)}…` : 'signature invalid');
 
-  // Completeness & uniqueness: cannot strip inconvenient entries (e.g. IN_CLOUD / egress_blocked) or duplicate entries.
+  // Completeness & uniqueness.
   const seenSeq = new Set();
   let seqValid = true;
   for (const e of receipt.entries) {
@@ -157,9 +186,9 @@ export async function verifyReceipt(receipt, { deliverable = null } = {}) {
   check('entry count matches signed statement (no stripped entries)', countMatches, `${receipt.entries.length}/${st.entries}`);
   check('entry sequence numbers are unique and in range', seqValid, seqValid ? `${seenSeq.size} unique` : 'duplicate or out-of-range seq');
 
-  // 1-3. Each entry: hash, signature, Merkle inclusion (with exact tree depth & left/right parity).
+  // Each entry: hash, signature, Merkle inclusion (RFC 6962 raw bytes first, legacy hex-text fallback).
   const merkleVer = st.merkle === 'rfc6962-sha256' || version >= 2 ? 2 : 1;
-  let intact = 0, signed = 0, included = 0;
+  let intact = 0, signed = 0, includedBytes = 0, includedLegacy = 0;
   const bad = [];
   for (const e of receipt.entries) {
     if (!e || typeof e !== 'object') { bad.push('malformed entry'); continue; }
@@ -169,15 +198,22 @@ export async function verifyReceipt(receipt, { deliverable = null } = {}) {
     const proof = Array.isArray(e.proof) ? e.proof : null;
     const expectedSteps = expectedMerkleSteps(e.seq, st.size, merkleVer);
     const shapeOk = Boolean(proof && expectedSteps && proof.length === expectedSteps.length
-      && proof.every((step, i) => step && typeof step.hash === 'string' && /^[0-9a-f]{64}$/i.test(step.hash) && Boolean(step.left) === expectedSteps[i]));
-    if (shapeOk && await merkleFold(e.hash, proof, merkleVer) === st.merkleRoot) included++; else bad.push(`#${e.seq} not in signed ledger`);
+      && proof.every((step, i) => step && typeof step.hash === 'string' && HEX64.test(step.hash) && Boolean(step.left) === expectedSteps[i]));
+    if (shapeOk) {
+      if (await merkleFold(e.hash, proof, merkleVer, 'bytes') === st.merkleRoot) includedBytes++;
+      if (merkleVer >= 2 && await merkleFold(e.hash, proof, merkleVer, 'hex-text') === st.merkleRoot) includedLegacy++;
+    }
   }
   const n = receipt.entries.length;
+  const merkleEncoding = includedBytes === n ? 'rfc6962-bytes' : (includedLegacy === n ? 'legacy-hex-text' : 'none');
+  const included = includedBytes === n ? includedBytes : (includedLegacy === n ? includedLegacy : Math.max(includedBytes, includedLegacy));
+  if (included !== n) bad.push(`merkle inclusion ${included}/${n}`);
+
   check('entries intact (hash recomputes)', intact === n, `${intact}/${n}`);
   check('entries signed by the agency', signed === n, `${signed}/${n}`);
-  check('entries included in the signed ledger (Merkle)', included === n, `${included}/${n}`);
+  check('entries included in the signed ledger (Merkle)', included === n, `${included}/${n} (${merkleEncoding})`);
 
-  // Mission binding: every entry belongs to this mission, and the completion entry carries the deliverable hash.
+  // Mission binding.
   const mid = st.missionId;
   const belongs = receipt.entries.every((e) => e && typeof e === 'object' && (e.data?.id === mid || e.data?.missionId === mid));
   check('every entry belongs to this mission', belongs, belongs ? mid : 'an entry from another mission was included');
@@ -193,7 +229,42 @@ export async function verifyReceipt(receipt, { deliverable = null } = {}) {
   }
   if (bad.length) checks.push({ name: 'problems', ok: false, detail: bad.slice(0, 10).join('; ') });
 
-  // Recomputed summary (from verified entries only, not from the receipt's own claims).
+  // Trusted-key policy.
+  const pinnedSet = trustedKeys(expectedPublicKeys);
+  const integrityOk = checks.every((c) => c.ok);
+  let trust = 'unpinned';
+  if (pinnedSet !== null) {
+    const pinnedMatch = pinnedSet.has(signerHex);
+    check('signer matches trusted expectedPublicKeys', pinnedMatch, pinnedMatch ? signerHex.slice(0, 16) + '…' : `untrusted signer ${signerHex.slice(0, 16)}…`);
+    trust = pinnedMatch ? 'pinned' : 'rejected';
+    if (!pinnedMatch && integrityOk) {
+      return {
+        ok: false,
+        outcome: 'untrusted_signer',
+        trust,
+        signer: signerHex,
+        merkleEncoding,
+        deliverable: deliverableOutcome,
+        clock: clockOutcome,
+        checks,
+      };
+    }
+  } else if (!allowUnpinned) {
+    check('signer trusted (expectedPublicKeys required unless allowUnpinned)', false, `integrity only — signer ${signerHex.slice(0, 16)}…`);
+    if (integrityOk) {
+      return {
+        ok: false,
+        outcome: 'integrity_only',
+        trust,
+        signer: signerHex,
+        merkleEncoding,
+        deliverable: deliverableOutcome,
+        clock: clockOutcome,
+        checks,
+      };
+    }
+  }
+
   const of = (k) => receipt.entries.filter((e) => e && e.kind === k);
   const fire = of('edge.inference');
   const summary = {
@@ -209,6 +280,9 @@ export async function verifyReceipt(receipt, { deliverable = null } = {}) {
   return {
     ok,
     outcome: ok ? 'verified' : 'verification_failed',
+    trust,
+    signer: signerHex,
+    merkleEncoding,
     deliverable: deliverableOutcome,
     clock: clockOutcome,
     checks,

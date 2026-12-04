@@ -174,7 +174,7 @@
         return;
       }
       const rawDeliv = $('deliverableInput').value;
-      const res = await verifyReceipt(parsed, { deliverable: rawDeliv.length ? rawDeliv : null });
+      const res = await verifyReceipt(parsed, { deliverable: rawDeliv.length ? rawDeliv : null, allowUnpinned: true });
       const ms = (performance.now() - t0).toFixed(1);
       $('verdictBanner').className = 'banner ' + (res.ok ? 'ok' : 'fail');
       $('verdictText').textContent = res.ok ? 'VERIFIED — Every signature, hash, Merkle proof, entry count, and deliverable byte matched' : 'TAMPERING DETECTED — Verification failed';

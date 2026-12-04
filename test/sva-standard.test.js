@@ -164,14 +164,41 @@ test('standalone packages: publish manifests, APIs & CLIs for ai-receipt, privac
   const vecDoc = JSON.parse(fs.readFileSync(VEC, 'utf8'));
   const svaer01 = vecDoc.vectors.find((v) => v.id === 'svaer-01').input;
   const svaer02 = vecDoc.vectors.find((v) => v.id === 'svaer-02').input;
-  const r1 = await verifyReceipt(svaer01.receipt, { deliverable: svaer01.deliverable });
+  const r1 = await verifyReceipt(svaer01.receipt, {
+    deliverable: svaer01.deliverable,
+    expectedPublicKeys: svaer01.receipt.agency.publicKey,
+  });
   assert.equal(r1.ok, true);
   assert.equal(r1.outcome, 'verified');
+  assert.equal(r1.trust, 'pinned');
+  assert.equal(r1.merkleEncoding, 'legacy-hex-text');
   assert.equal(r1.deliverable, 'verified');
   assert.equal(r1.clock, 'attested');
-  const r2 = await verifyReceipt(svaer02.receipt, { deliverable: null });
+  const r2 = await verifyReceipt(svaer02.receipt, {
+    deliverable: null,
+    expectedPublicKeys: svaer02.receipt.agency.publicKey,
+  });
   assert.equal(r2.ok, true);
   assert.equal(r2.deliverable, 'not_checked');
+
+  // 2.0.0 trust & weak-key checks on ai-receipt
+  const unpinned = await verifyReceipt(svaer01.receipt, { deliverable: svaer01.deliverable });
+  assert.equal(unpinned.ok, false);
+  assert.equal(unpinned.outcome, 'integrity_only');
+  const wrongKey = await verifyReceipt(svaer01.receipt, {
+    deliverable: svaer01.deliverable,
+    expectedPublicKeys: 'ab'.repeat(32),
+  });
+  assert.equal(wrongKey.ok, false);
+  assert.equal(wrongKey.outcome, 'untrusted_signer');
+  const smallOrderReceipt = structuredClone(svaer01.receipt);
+  smallOrderReceipt.agency.publicKey = '01' + '00'.repeat(31);
+  const weak = await verifyReceipt(smallOrderReceipt, {
+    deliverable: svaer01.deliverable,
+    expectedPublicKeys: smallOrderReceipt.agency.publicKey,
+  });
+  assert.equal(weak.ok, false);
+  assert.equal(weak.outcome, 'rejected_malformed');
   assert.equal(typeof induce, 'function');
   assert.equal(typeof leaveOneOut, 'function');
   assert.equal(typeof applySpec, 'function');
