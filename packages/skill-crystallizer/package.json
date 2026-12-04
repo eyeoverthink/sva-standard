@@ -1,6 +1,6 @@
 {
   "name": "@eyeoverthink/skill-crystallizer",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "type": "module",
   "description": "Zero-dependency, zero-LLM skill binder induction with leave-one-out verification and positional wording gates for Node.js and browsers",
   "license": "Apache-2.0",
@@ -10,6 +10,9 @@
   },
   "bin": {
     "skill-crystallizer": "bin/skill-crystallizer.js"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.js\""
   },
   "files": [
     "binder-induction.js",

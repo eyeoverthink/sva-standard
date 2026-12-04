@@ -113,9 +113,9 @@ Verifies live over HTTP:
 
 | Artifact | Link | Quick Verification (< 5s, 0 GPU) |
 |---|---|---|
-| [`@eyeoverthink/ai-receipt`](packages/ai-receipt/README.md) (`v1.3.0`) | [npmjs](https://www.npmjs.com/package/@eyeoverthink/ai-receipt) | `npx @eyeoverthink/ai-receipt verify <receipt.json> [deliverable.txt]` |
-| [`@eyeoverthink/privacy-membrane`](packages/privacy-membrane/README.md) (`v1.3.0`) | [npmjs](https://www.npmjs.com/package/@eyeoverthink/privacy-membrane) | `npx @eyeoverthink/privacy-membrane seal "SSN 123-45-6789 elena@acme.org"` · `stream-demo` |
-| [`@eyeoverthink/skill-crystallizer`](packages/skill-crystallizer/README.md) (`v1.2.0`) | [npmjs](https://www.npmjs.com/package/@eyeoverthink/skill-crystallizer) | `npx @eyeoverthink/skill-crystallizer` |
+| [`@eyeoverthink/ai-receipt`](packages/ai-receipt/README.md) (`v2.0.1`) | [npmjs](https://www.npmjs.com/package/@eyeoverthink/ai-receipt) | `npx @eyeoverthink/ai-receipt verify <receipt.json> [deliverable.txt]` |
+| [`@eyeoverthink/privacy-membrane`](packages/privacy-membrane/README.md) (`v1.4.0`) | [npmjs](https://www.npmjs.com/package/@eyeoverthink/privacy-membrane) | `npx @eyeoverthink/privacy-membrane seal "SSN 123-45-6789 elena@acme.org"` · `stream-demo` |
+| [`@eyeoverthink/skill-crystallizer`](packages/skill-crystallizer/README.md) (`v1.3.0`) | [npmjs](https://www.npmjs.com/package/@eyeoverthink/skill-crystallizer) | `npx @eyeoverthink/skill-crystallizer` |
 | **`eyeoverthink/singlefile-gpt`** (`v1.0.0`) | [GitHub](https://github.com/eyeoverthink/singlefile-gpt) | `java SingleFileGPT.java selftest` (79/79 pass, 0 deps) |
 | **`eyeoverthink/fmp1-mesh`** (`v1.0.0`) | [GitHub](https://github.com/eyeoverthink/fmp1-mesh) | `fmp1 sim` + `fmp1 export-sva` (off-grid UDP/LoRa mesh exporting `SVA-ER/1` receipts) |
 | **`eyeoverthink/fraymus-receipts`** (`v1.0.0`) | [GitHub](https://github.com/eyeoverthink/fraymus-receipts) | `pytest tests -q` (WASM custom-section `FRYM` v1 spec + 6 honest empirical benchmarks) |

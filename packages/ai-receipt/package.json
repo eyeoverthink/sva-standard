@@ -1,6 +1,6 @@
 {
   "name": "@eyeoverthink/ai-receipt",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "type": "module",
   "description": "Zero-dependency offline SVA-ER/1 Execution Receipt verifier (Ed25519 + SHA-256 + RFC 6962 Merkle + RFC 8785 JCS + RFC 3339) for Node.js and browsers",
   "license": "Apache-2.0",
@@ -10,6 +10,9 @@
   },
   "bin": {
     "ai-receipt": "bin/ai-receipt.js"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.js\""
   },
   "files": [
     "receipt-verify.js",
