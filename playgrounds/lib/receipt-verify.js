@@ -218,7 +218,8 @@ export async function verifyReceipt(receipt, { deliverable = null, expectedPubli
   const belongs = receipt.entries.every((e) => e && typeof e === 'object' && (e.data?.id === mid || e.data?.missionId === mid));
   check('every entry belongs to this mission', belongs, belongs ? mid : 'an entry from another mission was included');
   const done = receipt.entries.find((e) => e && e.kind === 'mission.complete');
-  check('mission completion entry present', Boolean(done), done ? `#${done.seq}, score ${done.data?.score}` : 'missing');
+  // The score is optional in SVA-ER/1; 2.0.0 printed "score undefined" for receipts without one.
+  check('mission completion entry present', Boolean(done), done ? `#${done.seq}${done.data?.score !== undefined ? `, score ${done.data.score}` : ''}` : 'missing');
   check('completion entry matches the signed deliverable hash', done?.data?.resultHash === st.deliverableSha256, String(st.deliverableSha256).slice(0, 16) + '…');
   let deliverableOutcome = 'not_checked';
   if (deliverable != null) {

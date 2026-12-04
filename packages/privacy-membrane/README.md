@@ -29,18 +29,42 @@ import { detect, SealSession, scanInjection, StreamSealGuard } from '@eyeoverthi
 const session = new SealSession();
 const sealed = session.apply(inputText, detect(inputText));
 const audit = session.audit(sealed); // catches raw leaks AND digit-squeezed leaks like 123456789
-if (!audit.clean) throw new Error(`MembraneLeak: ${audit.leaked.join(', ')}`);
+if (!audit.clean) throw new Error(`MembraneLeak: ${audit.leaks.join(', ')}`);
 
-const restored = session.unseal(cloudReply); // restores even mangled placeholders like [SSN_1]
+const restored = session.unseal(cloudReply); // restores even mangled placeholders like [SSN_1] (see Unsealing below)
+const shown = session.unseal(cloudReply, { strict: true }); // only exact ⟦TYPE_n⟧ tokens this session issued
 
 // Cross-token streaming LLM / Ollama NDJSON guard (prevents split-token credential leaks):
 const guard = new StreamSealGuard();
 const out = ['Key sk-', 'ant-api03-secret1234567890'].map((c) => guard.push(c)).join('') + guard.flush();
 ```
 
+## Unsealing: lenient (default) vs strict
+
+`unseal(text)` restores every form that names a placeholder this session issued: the exact `⟦EMAIL_1⟧`, mangled
+forms such as `[EMAIL_1]`, `[[EMAIL_1]]`, `«EMAIL_1»`, `<EMAIL_1>`, and the bare word `EMAIL_1`. This is by design,
+so a model that slightly mangles a placeholder still round-trips. It also means **any text that names a placeholder
+receives the real value**: a model, or a web page it quoted, that writes `EMAIL_1` gets the sealed address back.
+Placeholders this session never issued (`EMAIL_9`) are never touched.
+
+`unseal(text, { strict: true })` (1.4.0+) restores only the exact `⟦TYPE_n⟧` tokens this session issued. Use it
+whenever the unsealed text will be shown to anyone other than the person whose data was sealed.
+
+Unsealing is a single pass: a restored value is never rewritten again.
+
+## Streaming guard
+
+`StreamSealGuard` holds back the trailing token in progress (of any length, up to `maxBuffer`), any unfinished PEM
+block, titled names, street addresses, IBAN groups and `password is …`-style values until they are complete, and
+never cuts inside a detected value. Already-emitted text is kept as context (64 characters) so look-behind detectors
+still see their keyword. The cost is latency: each word is emitted when the next whitespace arrives.
+
 ## Honest Limits
 
-- Deterministic regex/pattern detection catches structured PII/secrets (SSNs, emails, phones, cards, API keys, IPs, private keys, titles/names with prefixes) at sub-millisecond latency with 0 GPU; unstructured person/organization names without cues require pairing with a local NER pass.
+- Deterministic regex/pattern detection catches structured PII/secrets (SSNs, emails, phones, cards, API keys incl. `github_pat_`, `sk_live_`, `hf_`, `Bearer` tokens, IPs, private keys, titles/names with prefixes); unstructured person/organization names without cues require pairing with a local NER pass. Not detected: IPv6 addresses and SSNs written without dashes.
+- Every detector is bounded, so detection is linear in the input length; it is fast on normal text, but cap input length if you scan untrusted megabytes.
+- The streaming guard can only hold what it can recognise as possibly sensitive; a value of a kind no detector knows is emitted as soon as its word ends. `maxBuffer` bounds memory: a single token longer than `maxBuffer` is sealed and emitted in pieces.
+- `screenGoal` is a heuristic list of destructive commands (recursive deletes of `/`, `~`, a drive; `format`, `mkfs`, `dd`), not a shell parser.
 - Sentinel is a defense-in-depth heuristic scanner, not a formal proof against arbitrary semantic prompt injection.
 
 ## License
