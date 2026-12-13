@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { induce, leaveOneOut, applySpec, novelWording } from '../binder-induction.js';
+import { induce, leaveOneOut, explainApply, novelWording } from '../binder-induction.js';
 
 const skill = {
   name: 'sequential_discount',
@@ -22,8 +22,8 @@ const neg = [{ task: 'A $200 desk is 20% off, then 8% sales tax is added. What i
 const task = process.argv.slice(2).join(' ') || 'A $240 coat is 25% off, then an extra 10% off. What is the final price?';
 const { spec } = induce(pos, neg, skill);
 const loo = leaveOneOut(pos, neg, skill);
-const bound = applySpec(spec, task);
+const { input: bound, refused, detail } = explainApply(spec, task);
 const novel = novelWording(pos, task);
 const routed = Boolean(bound && novel.length === 0);
 const answer = routed ? Math.round(bound.price * (1 - bound.d1) * (1 - bound.d2) * 100) / 100 : null;
-console.log(JSON.stringify({ task, leaveOneOut: `${loo.filter((r) => r.ok).length}/${loo.length}`, routed, modelCalls: 0, bound, novelWording: novel, answer }, null, 2));
+console.log(JSON.stringify({ task, leaveOneOut: `${loo.filter((r) => r.ok).length}/${loo.length}`, routed, modelCalls: 0, bound, refused: refused ? { reason: refused, detail } : null, novelWording: novel, answer }, null, 2));
